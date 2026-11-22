@@ -1,0 +1,9 @@
+&usb_serial {
+	modbus0 {
+		compatible = "zephyr,modbus-serial";
+		status = "okay";
+		de-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
+	};
+
+	status = "okay";
+};
