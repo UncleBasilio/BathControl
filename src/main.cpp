@@ -13,7 +13,10 @@
 
 #include <span>
 
-
+BUILD_ASSERT(CONFIG_APP_LAMP_FULL_ON_TIME_MS >=
+             2 * CONFIG_APP_BUS_POLL_INTERVAL_MS, "...");
+BUILD_ASSERT(CONFIG_APP_LAMP_DIM_ON_TIME_MS >=
+             2 * CONFIG_APP_BUS_POLL_INTERVAL_MS, "...");
 
 #define MODBUS_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(zephyr_modbus_serial)
 
@@ -78,50 +81,48 @@ void process_lamp(lampStruct& ls,uint8_t sensors)
 			if (sensors !=  0)
 			{
 				// Обновили время свечения
-				ls.timeToFinish = 5000;
+				ls.timeToFinish = CONFIG_APP_LAMP_FULL_ON_TIME_MS;
 				// И вышли
 				return;
 			}
-			if (ls.timeToFinish > 1000)
+			if (ls.timeToFinish > CONFIG_APP_BUS_POLL_INTERVAL_MS)
 			{
-				ls.timeToFinish -= 1000;
+				ls.timeToFinish -= CONFIG_APP_BUS_POLL_INTERVAL_MS;
 			} else
 			{
 				ls.state = lamp_state::halfShine;
-				ls.timeToFinish = 2000;
-				modbus_write_holding_reg (g_modbus_iface,3,0,700);
+				ls.timeToFinish = CONFIG_APP_LAMP_DIM_ON_TIME_MS;
+				modbus_write_holding_reg (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_BRIGHTNESS_HOLDING_REG,700);
 			}
 		break;
 		case lamp_state::halfShine:
 			if (sensors !=  0)
 			{
 				ls.state = lamp_state::fullShine;
-				//                !!!!
-				ls.timeToFinish = 5000;
-				modbus_write_holding_reg (g_modbus_iface,3,0,1000);
+				ls.timeToFinish = CONFIG_APP_LAMP_FULL_ON_TIME_MS;
+				modbus_write_holding_reg (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_BRIGHTNESS_HOLDING_REG,1000);
 				// Всё, остальные сенсоры нас не волнуют! 
 				// Мало того, больше ничего не делаем!
 				return;
 			}
 
-			if (ls.timeToFinish > 1000)
+			if (ls.timeToFinish > CONFIG_APP_BUS_POLL_INTERVAL_MS)
 			{
-				ls.timeToFinish -= 1000;
+				ls.timeToFinish -= CONFIG_APP_BUS_POLL_INTERVAL_MS;
 			} else
 			{
 				ls.state = lamp_state::off;
-				modbus_write_coil (g_modbus_iface,3,0,false);
+				modbus_write_coil (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_LAMP_COIL_ADDR,false);
 			}
 		break;
 		case lamp_state::off:
 			if (sensors !=  0)
 			{
 				ls.state = lamp_state::fullShine;
-				//                !!!!
-				ls.timeToFinish = 5000;
+				ls.timeToFinish = CONFIG_APP_LAMP_FULL_ON_TIME_MS;
 				// TODO Послать команду
-				modbus_write_holding_reg (g_modbus_iface,3,0,1000);
-				modbus_write_coil (g_modbus_iface,3,0,true);
+				modbus_write_holding_reg (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_BRIGHTNESS_HOLDING_REG,1000);
+				modbus_write_coil (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_LAMP_COIL_ADDR,true);
 				// Всё, остальные сенсоры нас не волнуют!
 				break;
 			}
@@ -164,14 +165,14 @@ int main(void)
 	while (true)
 	{
 		// Читаем датчик влажности
-		err = modbus_read_input_regs (g_modbus_iface,2,1,&humidity,1);
+		err = modbus_read_input_regs (g_modbus_iface,CONFIG_APP_MODBUS_AIR_SLAVE_ADDR,1,&humidity,1);
 		if (err == 0)
 		{
 			ProcessFan (humidity,newState);
 			if ((newState.speed != prevState.speed) || (newState.coils != prevState.coils))
 			{
-				modbus_write_holding_reg (g_modbus_iface,1,0,newState.speed);
-				modbus_write_coils (g_modbus_iface,1,0,&newState.coils,2);
+				modbus_write_holding_reg (g_modbus_iface,CONFIG_APP_MODBUS_FAN_SLAVE_ADDR,CONFIG_APP_MODBUS_FAN_SPEED_HOLDING_REG,newState.speed);
+				modbus_write_coils (g_modbus_iface,CONFIG_APP_MODBUS_FAN_SLAVE_ADDR,CONFIG_APP_MODBUS_FAN_QUIET_COIL_ADDR,&newState.coils,2);
 				prevState = newState;
 			}
 		} else
@@ -181,7 +182,7 @@ int main(void)
 
 		static lampStruct lamp1;
 		uint8_t humanSensors;
-		err = modbus_read_dinputs(g_modbus_iface, 4, 0, &humanSensors, 4);
+		err = modbus_read_dinputs(g_modbus_iface, CONFIG_APP_MODBUS_PRESENCE_SLAVE_ADDR, CONFIG_APP_MODBUS_PRESENCE_FIRST_DISCRETE_ADDR, &humanSensors, CONFIG_APP_MODBUS_PRESENCE_SENSOR_COUNT);
 		if (err == 0)
 		{
 			process_lamp (lamp1,humanSensors);
@@ -190,7 +191,7 @@ int main(void)
 			printk ("Lamp Err %d\n",err);
 		}
 
-		k_msleep (1000);
+		k_msleep (CONFIG_APP_BUS_POLL_INTERVAL_MS);
 	}
 
 	return 0;

@@ -1,0 +1,127 @@
+# Application configuration for Zephyr 4.5.0
+# All symbols use the APP_ prefix to avoid clashing with Zephyr's own
+# CONFIG_MODBUS_* and other system symbols.
+
+mainmenu "ModBusTest"
+
+source "Kconfig.zephyr"
+
+menu "Timing settings"
+
+config APP_BUS_POLL_INTERVAL_MS
+	int "Bus polling interval in milliseconds"
+	range 1000 600000
+	default 10000
+	help
+	  Period of one Modbus bus polling cycle.
+
+config APP_LAMP_FULL_ON_TIME_MS
+	int "Lamp full-brightness duration in milliseconds"
+	range 2000 3600000
+	default 60000
+	help
+	  How long the lamp stays at full brightness.
+	  Must be at least two polling intervals; the lower bound here
+	  assumes the minimum interval (2 x 1000 ms). Validate against
+	  the actual APP_BUS_POLL_INTERVAL_MS at runtime
+ 	  BUILD_ASSERT(CONFIG_APP_LAMP_FULL_ON_TIME_MS >=
+	               2 * CONFIG_APP_BUS_POLL_INTERVAL_MS, "...");
+
+config APP_LAMP_DIM_ON_TIME_MS
+	int "Lamp half-brightness duration in milliseconds"
+	range 2000 3600000
+	default 10000
+	help
+	  How long the lamp stays at half brightness.
+	  Must be at least two polling intervals; the lower bound here
+	  assumes the minimum interval (2 x 1000 ms). Validate against
+	  the actual APP_BUS_POLL_INTERVAL_MS at runtime
+ 	  BUILD_ASSERT(CONFIG_APP_LAMP_DIM_ON_TIME_MS >=
+	               2 * CONFIG_APP_BUS_POLL_INTERVAL_MS, "...");
+
+endmenu
+
+menu "Modbus devices"
+
+menu "Fan control unit"
+
+config APP_MODBUS_FAN_SLAVE_ADDR
+	int "Fan control unit slave address"
+	range 1 247
+	default 1
+
+config APP_MODBUS_FAN_SPEED_HOLDING_REG
+	int "Holding register address for fan speed setpoint"
+	range 0 65535
+	default 0
+
+config APP_MODBUS_FAN_QUIET_COIL_ADDR
+	int "Coil address to enable the quiet fan"
+	range 0 65535
+	default 0
+
+config APP_MODBUS_FAN_LOUD_COIL_ADDR
+	int "Coil address to enable the loud fan"
+	range 0 65535
+	default 1
+
+endmenu
+
+menu "Air sensors unit"
+
+config APP_MODBUS_AIR_SLAVE_ADDR
+	int "Air sensors unit slave address"
+	range 1 247
+	default 2
+
+config APP_MODBUS_AIR_TEMP_INPUT_REG
+	int "Input register address for the temperature sensor"
+	range 0 65535
+	default 0
+
+config APP_MODBUS_AIR_HUMIDITY_INPUT_REG
+	int "Input register address for the humidity sensor"
+	range 0 65535
+	default 0
+
+endmenu
+
+menu "Light control unit"
+
+config APP_MODBUS_LIGHT_SLAVE_ADDR
+	int "Light control unit slave address"
+	range 1 247
+	default 3
+
+config APP_MODBUS_LIGHT_LAMP_COIL_ADDR
+	int "Coil address to switch the lamp on/off"
+	range 0 65535
+	default 0
+
+config APP_MODBUS_LIGHT_BRIGHTNESS_HOLDING_REG
+	int "Holding register address for lamp brightness setpoint"
+	range 0 65535
+	default 0
+
+endmenu
+
+menu "Presence sensors unit"
+
+config APP_MODBUS_PRESENCE_SLAVE_ADDR
+	int "Presence sensors unit slave address"
+	range 1 247
+	default 4
+
+config APP_MODBUS_PRESENCE_FIRST_DISCRETE_ADDR
+	int "Address of the first discrete input register"
+	range 0 65535
+	default 0
+
+config APP_MODBUS_PRESENCE_SENSOR_COUNT
+	int "Number of presence sensors"
+	range 1 8
+	default 4
+
+endmenu
+
+endmenu
