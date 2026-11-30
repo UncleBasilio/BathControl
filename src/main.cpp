@@ -6,192 +6,88 @@
 
 #include <stdio.h>
 
+#include "ModBusTasks.h"
+
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
-#include <zephyr/modbus/modbus.h>
 
-#include <span>
+#include <zephyr/drivers/gpio.h>
+
 
 BUILD_ASSERT(CONFIG_APP_LAMP_FULL_ON_TIME_MS >=
              2 * CONFIG_APP_BUS_POLL_INTERVAL_MS, "...");
 BUILD_ASSERT(CONFIG_APP_LAMP_DIM_ON_TIME_MS >=
              2 * CONFIG_APP_BUS_POLL_INTERVAL_MS, "...");
 
-#define MODBUS_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(zephyr_modbus_serial)
+static const struct gpio_dt_spec load_switch = 
+    GPIO_DT_SPEC_GET_OR(DT_NODELABEL(load_switch), gpios, {0});
 
-int g_modbus_iface;
-bool modbus_init()
+
+
+
+static k_work_q my_modbus_work_q;
+static K_KERNEL_STACK_DEFINE(my_modbus_stack, CONFIG_MODBUS_STACK_SIZE);
+CModbusTasks g_modbus;
+
+static int init_wq(void)
 {
-    const char *name = DEVICE_DT_NAME(MODBUS_NODE);
+	k_work_queue_init(&my_modbus_work_q);
+	k_work_queue_start(&my_modbus_work_q, my_modbus_stack, K_KERNEL_STACK_SIZEOF(my_modbus_stack),
+			   CONFIG_SYSTEM_WORKQUEUE_PRIORITY, NULL);
+	k_thread_name_set(my_modbus_work_q.thread_id, "my_modbus_work_q");
 
-    g_modbus_iface = modbus_iface_get_by_name(name);
-    printk("Modbus interface: %s, index: %d\n", name, g_modbus_iface);
-
-    if (g_modbus_iface < 0) return false;
-
-    modbus_iface_param param = {};
-    param.mode = MODBUS_MODE_RTU;
-    param.rx_timeout = 500000;
-    param.serial.baud = 19200;
-    param.serial.parity = UART_CFG_PARITY_NONE;
-
-    int ret = modbus_init_client(g_modbus_iface, param);
-    printk("Modbus init: %d\n", ret);
-
-	if (ret != 0)
-	{
-		 return false;
-	}
-	return true;
+	return 0;
 }
 
-enum class  lamp_state 
+extern "C" void modbus_timer_handler(struct k_timer *dummy)
 {
-	fullShine,
-	halfShine,
-	off
-};
-
-struct lampStruct
-{
-	lamp_state state = lamp_state::off;
-	uint32_t   timeToFinish;
-};
-
-struct fanState
-{
-	union
-	{
-		struct {
-			uint8_t silentFanEnabled : 1;
-			uint8_t noisyFanEnabled : 1;
-		};
-		uint8_t coils = 0;
-	};
-	uint16_t speed = 0xffff;
-};
-
-void process_lamp(lampStruct& ls,uint8_t sensors)
-{
-	switch (ls.state)
-	{
-		case lamp_state::fullShine:
-			// Есть активные сенсоры
-			if (sensors !=  0)
-			{
-				// Обновили время свечения
-				ls.timeToFinish = CONFIG_APP_LAMP_FULL_ON_TIME_MS;
-				// И вышли
-				return;
-			}
-			if (ls.timeToFinish > CONFIG_APP_BUS_POLL_INTERVAL_MS)
-			{
-				ls.timeToFinish -= CONFIG_APP_BUS_POLL_INTERVAL_MS;
-			} else
-			{
-				ls.state = lamp_state::halfShine;
-				ls.timeToFinish = CONFIG_APP_LAMP_DIM_ON_TIME_MS;
-				modbus_write_holding_reg (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_BRIGHTNESS_HOLDING_REG,700);
-			}
-		break;
-		case lamp_state::halfShine:
-			if (sensors !=  0)
-			{
-				ls.state = lamp_state::fullShine;
-				ls.timeToFinish = CONFIG_APP_LAMP_FULL_ON_TIME_MS;
-				modbus_write_holding_reg (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_BRIGHTNESS_HOLDING_REG,1000);
-				// Всё, остальные сенсоры нас не волнуют! 
-				// Мало того, больше ничего не делаем!
-				return;
-			}
-
-			if (ls.timeToFinish > CONFIG_APP_BUS_POLL_INTERVAL_MS)
-			{
-				ls.timeToFinish -= CONFIG_APP_BUS_POLL_INTERVAL_MS;
-			} else
-			{
-				ls.state = lamp_state::off;
-				modbus_write_coil (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_LAMP_COIL_ADDR,false);
-			}
-		break;
-		case lamp_state::off:
-			if (sensors !=  0)
-			{
-				ls.state = lamp_state::fullShine;
-				ls.timeToFinish = CONFIG_APP_LAMP_FULL_ON_TIME_MS;
-				// TODO Послать команду
-				modbus_write_holding_reg (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_BRIGHTNESS_HOLDING_REG,1000);
-				modbus_write_coil (g_modbus_iface,CONFIG_APP_MODBUS_LIGHT_SLAVE_ADDR,CONFIG_APP_MODBUS_LIGHT_LAMP_COIL_ADDR,true);
-				// Всё, остальные сенсоры нас не волнуют!
-				break;
-			}
-		break;
-	}
+    // Из прерывания таймера просто кидаем "вагончик" в нашу очередь
+    g_modbus.Submit(my_modbus_work_q);
 }
 
-void ProcessFan (uint16_t humidity,fanState& newState)
-{
-	if (humidity<=200)
-	{
-		newState.silentFanEnabled = 0;
-		newState.noisyFanEnabled = 0;
-		newState.speed = 0;
-	} else if (humidity<=500)
-	{
-		newState.silentFanEnabled = 1;
-		newState.noisyFanEnabled = 0;
-		newState.speed = (1000 * humidity)/500;
-	} else
-	{
-		newState.silentFanEnabled = 1;
-		newState.noisyFanEnabled = 1;
-		newState.speed = (1000 * humidity)/1000;
-	}
-}
+// 2. Создаем сам таймер и привязываем его к этой функции
+K_TIMER_DEFINE(my_modbus_timer, modbus_timer_handler, NULL);			 
+
+
+SYS_INIT(init_wq, POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
 
 int main(void)
 {
-	if (!modbus_init())
+
+	int err;
+	if (!gpio_is_ready_dt(&load_switch)) {
+		printf("The load switch pin GPIO port is not ready.\n");
+		return 0;
+	}
+
+	printf("Initializing pin with inactive level.\n");
+
+	err = gpio_pin_configure_dt(&load_switch, GPIO_OUTPUT_INACTIVE);
+	if (err != 0) {
+		printf("Configuring GPIO pin failed: %d\n", err);
+		return 0;
+	}
+
+
+	if (!g_modbus.modbus_init())
 	{
 		printk ("ERR: Cannot Init ModBus\n");
 		return -1;
 	}
 
-	int err;
-	uint16_t humidity;
-	fanState prevState;
-	fanState newState;
+
+    // Запускаем таймер!
+    // Первый аргумент: через сколько стартануть первый раз (сразу)
+    // Второй аргумент: с каким периодом повторять (ваш интервал)
+    k_timer_start(&my_modbus_timer, 
+                  K_MSEC(10), 
+                  K_MSEC(CONFIG_APP_BUS_POLL_INTERVAL_MS));
+
 	while (true)
 	{
-		// Читаем датчик влажности
-		err = modbus_read_input_regs (g_modbus_iface,CONFIG_APP_MODBUS_AIR_SLAVE_ADDR,1,&humidity,1);
-		if (err == 0)
-		{
-			ProcessFan (humidity,newState);
-			if ((newState.speed != prevState.speed) || (newState.coils != prevState.coils))
-			{
-				modbus_write_holding_reg (g_modbus_iface,CONFIG_APP_MODBUS_FAN_SLAVE_ADDR,CONFIG_APP_MODBUS_FAN_SPEED_HOLDING_REG,newState.speed);
-				modbus_write_coils (g_modbus_iface,CONFIG_APP_MODBUS_FAN_SLAVE_ADDR,CONFIG_APP_MODBUS_FAN_QUIET_COIL_ADDR,&newState.coils,2);
-				prevState = newState;
-			}
-		} else
-		{
-			printk ("Fan Err %d\n",err);
-		}
-
-		static lampStruct lamp1;
-		uint8_t humanSensors;
-		err = modbus_read_dinputs(g_modbus_iface, CONFIG_APP_MODBUS_PRESENCE_SLAVE_ADDR, CONFIG_APP_MODBUS_PRESENCE_FIRST_DISCRETE_ADDR, &humanSensors, CONFIG_APP_MODBUS_PRESENCE_SENSOR_COUNT);
-		if (err == 0)
-		{
-			process_lamp (lamp1,humanSensors);
-		} else
-		{
-			printk ("Lamp Err %d\n",err);
-		}
-
-		k_msleep (CONFIG_APP_BUS_POLL_INTERVAL_MS);
+        gpio_port_set_bits_raw (load_switch.port, (gpio_port_pins_t)BIT(load_switch.pin));
+        gpio_port_clear_bits_raw (load_switch.port, (gpio_port_pins_t)BIT(load_switch.pin));
 	}
 
 	return 0;
