@@ -1,9 +1,17 @@
 &usb_serial {
-	modbus0 {
-		compatible = "zephyr,modbus-serial";
-		status = "okay";
-		de-gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
-	};
+    status = "okay";
 
-	status = "okay";
+    modbus0 {
+        compatible = "zephyr,modbus-serial";
+        status = "okay";
+        de-gpios = <&gpio0 10 GPIO_ACTIVE_HIGH>;
+    };
+};
+
+/ {
+    load_switch: load-switch {
+        compatible = "power-switch";
+        gpios = <&gpio0 12 GPIO_ACTIVE_HIGH>;
+        status = "okay";
+    };
 };

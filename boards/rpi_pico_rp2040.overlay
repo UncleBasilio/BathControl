@@ -1,0 +1,19 @@
+&zephyr_udc0 {
+	cdc_acm_uart0 {
+		compatible = "zephyr,cdc-acm-uart";
+		label = "Zephyr USB CDC-ACM";
+		modbus0 {
+			compatible = "zephyr,modbus-serial";
+			status = "okay";
+			de-gpios = <&gpio0 11 GPIO_ACTIVE_HIGH>;
+		};
+	};
+};
+
+/ {
+    load_switch: load-switch {
+        compatible = "power-switch";
+        gpios = <&gpio0 12 GPIO_ACTIVE_HIGH>;
+        status = "okay";
+    };
+};
